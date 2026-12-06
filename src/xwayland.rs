@@ -177,10 +177,29 @@ impl XWayland {
         window_id: u32,
     ) -> Result<(JoinHandle<()>, Receiver<String>), Box<dyn std::error::Error>> {
         self.listen_for_window_changes(window_id, EventMask::PROPERTY_CHANGE, |conn, tx, event| {
-            if let x11rb::protocol::Event::PropertyNotify(event) = event {
-                let atom = conn.get_atom_name(event.atom).unwrap().reply().unwrap();
-                let property = String::from_utf8(atom.name).unwrap();
-                tx.send(property).unwrap();
+            let x11rb::protocol::Event::PropertyNotify(event) = event else {
+                return Ok(());
+            };
+
+            let Ok(cookie) = conn.get_atom_name(event.atom) else {
+                log::error!("Error asking for the atom name of a property change");
+                return Ok(());
+            };
+
+            let Ok(atom) = cookie.reply() else {
+                log::error!("Error reading the atom name of a property change");
+                return Ok(());
+            };
+
+            let Ok(property) = String::from_utf8(atom.name) else {
+                log::error!("Atom name of a property change is not valid UTF-8");
+                return Ok(());
+            };
+
+            // A closed channel means the receiver is gone, so stop listening.
+            // `Sender::send` is how a dropped receiver is noticed on stable Rust.
+            if let Err(err) = tx.send(property) {
+                return Err(err.into());
             }
 
             Ok(())
@@ -213,7 +232,9 @@ impl XWayland {
     ) -> Result<(JoinHandle<()>, Receiver<u32>), Box<dyn std::error::Error>> {
         self.listen_for_window_changes(window_id, EventMask::SUBSTRUCTURE_NOTIFY, |_, tx, event| {
             if let x11rb::protocol::Event::CreateNotify(event) = event {
-                tx.send(event.window).unwrap();
+                if let Err(err) = tx.send(event.window) {
+                    return Err(err.into());
+                }
             }
 
             Ok(())
@@ -249,7 +270,7 @@ impl XWayland {
             };
 
             if let Err(err) = tx.send((lifecycle_event, window)) {
-                log::error!("Error sending window lifecycle event, err:{err:?}");
+                return Err(err.into());
             }
 
             Ok(())
@@ -259,6 +280,11 @@ impl XWayland {
     /// Listen for events and property changes on the given window. Returns a
     /// join handle of the listening thread and a receiver channel that can be
     /// used to receive property changes.
+    ///
+    /// Dropping the receiver, or losing the X11 connection, ends the listening
+    /// thread instead of leaving it running: a callback that cannot reach the
+    /// receiver returns an error, and an error from the callback stops the
+    /// thread.
     /// https://stackoverflow.com/questions/60141048/get-notifications-when-active-x-window-changes-using-python-xlib
     pub fn listen_for_window_changes<T>(
         &self,
@@ -284,14 +310,12 @@ impl XWayland {
         // Spawn a thread to listen for events
         let child = thread::spawn(move || {
             // Loop and listen for events
-            loop {
-                let event = conn.wait_for_event();
-                if event.is_err() {
+            while let Ok(event) = conn.wait_for_event() {
+                // An error from the callback ends the listener, which is how a
+                // listener stops itself once nobody is reading its receiver.
+                if let Err(err) = callback(&conn, &tx, event) {
+                    log::error!("Stopping window change listener, err:{err}");
                     break;
-                }
-
-                if let Err(err) = callback(&conn, &tx, event.unwrap()) {
-                    log::error!("Error processing window change event: {}", err);
                 }
             }
         });
