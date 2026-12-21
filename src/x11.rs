@@ -1,8 +1,10 @@
 use x11rb::{
     connection::Connection,
+    errors::ReplyError,
     protocol::{
         res::{ClientIdMask, ClientIdSpec},
         xproto::{intern_atom, AtomEnum, ConnectionExt, InputFocus, PropMode},
+        ErrorKind,
     },
     CURRENT_TIME,
 };
@@ -238,4 +240,21 @@ where
     F: Connection,
 {
     get_string_property(conn, window_id, "WM_NAME")
+}
+
+/// Returns true if the given window still exists on the server
+pub fn has_window<F>(conn: F, window_id: u32) -> Result<bool, Box<dyn std::error::Error>>
+where
+    F: Connection,
+{
+    let cookie = conn.get_geometry(window_id)?;
+    match cookie.reply() {
+        Ok(_) => Ok(true),
+        Err(ReplyError::X11Error(err))
+            if matches!(err.error_kind, ErrorKind::Window | ErrorKind::Drawable) =>
+        {
+            Ok(false)
+        }
+        Err(err) => Err(err.into()),
+    }
 }

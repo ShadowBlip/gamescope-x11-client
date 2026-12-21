@@ -344,6 +344,12 @@ impl XWayland {
         x11::get_window_name(conn, window_id)
     }
 
+    /// Returns true if the given window still exists on this instance
+    pub fn has_window(&self, window_id: u32) -> Result<bool, Box<dyn std::error::Error>> {
+        let conn = self.get_connection()?;
+        x11::has_window(conn, window_id)
+    }
+
     /// Returns the window ids of the children of the given window
     pub fn get_window_children(
         &self,
