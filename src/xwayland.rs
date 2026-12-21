@@ -492,6 +492,14 @@ pub trait Primary {
     fn get_overlay(&self, window_id: u32) -> Result<Option<u32>, Box<dyn std::error::Error>>;
     /// Set the given window as the overlay window
     fn set_overlay(&self, window_id: u32, value: u32) -> Result<(), Box<dyn std::error::Error>>;
+    /// Set the input focus and overlay atoms on the given window with a single
+    /// flush, so a toggle can never be split across two gamescope focus passes.
+    fn set_window_state(
+        &self,
+        window_id: u32,
+        input_focus: u32,
+        overlay: u32,
+    ) -> Result<(), Box<dyn std::error::Error>>;
     /// Set the given window as a notification. This should be set to "1" when some
     /// UI wants to be shown but not intercept input.
     fn set_notification(
@@ -638,6 +646,23 @@ impl Primary for XWayland {
 
     fn set_overlay(&self, window_id: u32, value: u32) -> Result<(), Box<dyn std::error::Error>> {
         self.set_xprop(window_id, GamescopeAtom::SteamOverlay, vec![value])
+    }
+
+    fn set_window_state(
+        &self,
+        window_id: u32,
+        input_focus: u32,
+        overlay: u32,
+    ) -> Result<(), Box<dyn std::error::Error>> {
+        let conn = self.get_connection()?;
+        x11::set_window_state(
+            conn,
+            window_id,
+            GamescopeAtom::SteamInputFocus.to_string().as_str(),
+            input_focus,
+            GamescopeAtom::SteamOverlay.to_string().as_str(),
+            overlay,
+        )
     }
 
     fn set_notification(

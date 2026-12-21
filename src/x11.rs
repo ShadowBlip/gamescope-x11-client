@@ -158,6 +158,47 @@ where
     Ok(())
 }
 
+/// Sets two properties on the given window back to back with a single flush.
+/// Used for atom pairs that gamescope reads together, so a focus pass can
+/// never observe a half-applied toggle.
+pub fn set_window_state<F>(
+    conn: F,
+    window_id: u32,
+    input_focus_key: &str,
+    input_focus: u32,
+    overlay_key: &str,
+    overlay: u32,
+) -> Result<(), Box<dyn std::error::Error>>
+where
+    F: Connection,
+{
+    use x11rb::wrapper::ConnectionExt;
+
+    let input_focus_atom = intern_atom(&conn, false, input_focus_key.as_bytes())?.reply()?;
+    let overlay_atom = intern_atom(&conn, false, overlay_key.as_bytes())?.reply()?;
+
+    conn.change_property32(
+        PropMode::REPLACE,
+        window_id,
+        input_focus_atom.atom,
+        AtomEnum::CARDINAL,
+        &[input_focus],
+    )?
+    .check()?;
+    conn.change_property32(
+        PropMode::REPLACE,
+        window_id,
+        overlay_atom.atom,
+        AtomEnum::CARDINAL,
+        &[overlay],
+    )?
+    .check()?;
+
+    conn.flush()?;
+
+    Ok(())
+}
+
 /// Remove the given x property from the given window.
 pub fn remove_property<F>(
     conn: F,
