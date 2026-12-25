@@ -277,6 +277,26 @@ impl XWayland {
         })
     }
 
+    /// Listen for child windows created under the given window. Returns a join
+    /// handle of the listening thread and a receiver channel that carries the
+    /// id of each newly created child.
+    pub fn listen_for_window_child_changes(
+        &self,
+        window_id: u32,
+    ) -> Result<(JoinHandle<()>, Receiver<u32>), Box<dyn std::error::Error>> {
+        self.listen_for_window_changes(window_id, EventMask::SUBSTRUCTURE_NOTIFY, |_, tx, event| {
+            let x11rb::protocol::Event::CreateNotify(event) = event else {
+                return Ok(());
+            };
+
+            if let Err(err) = tx.send(event.window) {
+                return Err(err.into());
+            }
+
+            Ok(())
+        })
+    }
+
     /// Listen for geometry changes on the given window. Returns a join handle
     /// of the listening thread and a receiver channel that carries the window
     /// whose geometry changed.
